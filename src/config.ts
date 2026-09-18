@@ -174,9 +174,10 @@ const readConfigFile = (path: string): FileConfig => {
  * is not a conflict with a `privateKeyPath` in the config file, it simply
  * overrides it. Only naming both *within one source* is a genuine ambiguity.
  *
- * NOTE this is NOT an App Store Connect `.p8`. Apple Ads keys are generated
- * locally with openssl and only the public half is registered in the Apple Ads
- * UI, so the two servers hold different keys from different consoles.
+ * NOTE this is NOT an App Store Connect `.p8`. Apple Ads issues its own key
+ * from a different console (ads.apple.com), downloadable exactly once, as a
+ * PKCS#8 EC P-256 PEM. The two servers hold different keys, and neither one's
+ * key works for the other.
  */
 export const resolvePrivateKey = (
   env: NodeJS.ProcessEnv,
@@ -266,16 +267,17 @@ export const setupInstructions = (config: Config): string[] => {
     `Not configured. Missing: ${missing.join(", ")}.`,
     "These are Apple Ads credentials, NOT App Store Connect ones — a .p8 from " +
       "appstoreconnect.apple.com will not work here.",
-    "1. Generate an EC P-256 key pair locally:",
-    "     openssl ecparam -genkey -name prime256v1 -noout -out apple-ads-private.pem",
-    "     openssl ec -in apple-ads-private.pem -pubout -out apple-ads-public.pem",
-    "2. In the Apple Ads UI (ads.apple.com) go to Account Settings -> API and upload " +
-      "the PUBLIC key. Apple then shows your clientId, teamId and keyId.",
+    "1. In the Apple Ads UI (ads.apple.com) go to Account Settings -> API and add an " +
+      "API account, choosing its access level.",
+    "2. Apple generates the key pair and lets you DOWNLOAD THE PRIVATE KEY ONCE, as a " +
+      ".pem. Save it somewhere durable immediately (chmod 600) — it cannot be " +
+      "downloaded again, and losing it means creating a new API account.",
     "3. Set APPLE_ADS_CLIENT_ID, APPLE_ADS_TEAM_ID, APPLE_ADS_KEY_ID and " +
       "APPLE_ADS_PRIVATE_KEY_PATH (or APPLE_ADS_PRIVATE_KEY with the PEM inline), then restart.",
-    "The private key never leaves your machine: only the public half is registered, " +
-      "so a lost key is regenerable rather than unrecoverable.",
-    "Writes are off until APPLE_ADS_ALLOW_WRITES=1. Consider setting " +
-      "APPLE_ADS_MAX_DAILY_BUDGET and APPLE_ADS_MAX_BID as spending ceilings.",
+    "The key is a PKCS#8 EC P-256 private key (-----BEGIN PRIVATE KEY-----), which is " +
+      "what this server signs the OAuth client secret with.",
+    "Writes are off until APPLE_ADS_ALLOW_WRITES=1, and the API account's own access " +
+      "level is the harder limit. Consider setting APPLE_ADS_MAX_DAILY_BUDGET and " +
+      "APPLE_ADS_MAX_BID as spending ceilings.",
   ];
 };

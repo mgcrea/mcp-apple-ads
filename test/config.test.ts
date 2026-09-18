@@ -132,6 +132,16 @@ describe("setupInstructions", () => {
   it("warns that App Store Connect keys do not work here", () => {
     const text = setupInstructions(loadConfig({}, ABSENT_CONFIG)).join(" ");
     expect(text).toContain("NOT App Store Connect");
-    expect(text).toContain("openssl ecparam");
+    expect(text).toContain("ads.apple.com");
+  });
+
+  /**
+   * Apple hands over the private key once and never again, unlike the public-key
+   * registration this server originally documented. Getting that wrong costs
+   * someone a key they cannot recover, so the warning is pinned.
+   */
+  it("warns that the private key downloads only once", () => {
+    const text = setupInstructions(loadConfig({}, ABSENT_CONFIG)).join(" ");
+    expect(text).toContain("DOWNLOAD THE PRIVATE KEY ONCE");
   });
 });
