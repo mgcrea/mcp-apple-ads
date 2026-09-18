@@ -1,0 +1,13 @@
+!.env.example
+.DS_Store
+.env
+.env.*
+.idea
+.mcp.json
+*.log
+*.p8
+*.pem
+coverage
+dist
+node_modules
+tokens.json

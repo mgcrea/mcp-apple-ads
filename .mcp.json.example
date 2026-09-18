@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "apple-ads": {
+      "command": "node",
+      "args": ["/absolute/path/to/mcp-apple-ads/dist/cli.js"],
+      "env": {
+        "APPLE_ADS_CLIENT_ID": "...",
+        "APPLE_ADS_CLIENT_SECRET": "...",
+        "APPLE_ADS_ALLOW_WRITES": ""
+      }
+    }
+  }
+}
