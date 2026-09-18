@@ -136,12 +136,19 @@ describe("setupInstructions", () => {
   });
 
   /**
-   * Apple hands over the private key once and never again, unlike the public-key
-   * registration this server originally documented. Getting that wrong costs
-   * someone a key they cannot recover, so the warning is pinned.
+   * The Public Key field does not exist for an Account Admin — that role sees a
+   * "Manage API Access" table instead. Someone signed in as Admin concludes the
+   * feature is missing and goes looking in Apple Business Manager, whose
+   * similar "Add API Account" flow issues a key that cannot work here.
    */
-  it("warns that the private key downloads only once", () => {
+  it("warns that an Account Admin has no Public Key field", () => {
     const text = setupInstructions(loadConfig({}, ABSENT_CONFIG)).join(" ");
-    expect(text).toContain("DOWNLOAD THE PRIVATE KEY ONCE");
+    expect(text).toContain("Account Admin has NO Public Key field");
+    expect(text).toContain("User Management");
+  });
+
+  it("warns that a Business Manager key is not an Apple Ads key", () => {
+    const text = setupInstructions(loadConfig({}, ABSENT_CONFIG)).join(" ");
+    expect(text).toContain("BUSINESSAPI.");
   });
 });

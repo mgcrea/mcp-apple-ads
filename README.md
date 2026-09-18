@@ -21,7 +21,7 @@ It does **not** target the older Campaign Management API v5 (`api.searchads.appl
 
 **Your credentials.** The private key is read once at startup and never leaves the process. It is never logged, never returned by a tool, and `apple_ads_auth_status` reports only whether it loaded. Prefer `APPLE_ADS_PRIVATE_KEY` (inline PEM, from a secret store) over a path on disk. If you do use a file, `chmod 600` it — the server warns when it is group-readable.
 
-Like App Store Connect, the private key is **downloadable exactly once**. Apple generates it when you add the API account and hands it over as a `.pem`; there is no way to fetch it again, and losing it means creating a new API account. Back it up before you do anything else.
+Unlike App Store Connect, nothing here is downloadable-once: you generate the key pair and register only the public half, so a lost key is regenerable.
 
 **Blast radius.** This server can spend money. That is why:
 
@@ -34,17 +34,27 @@ Like App Store Connect, the private key is **downloadable exactly once**. Apple 
 
 ### Getting the key
 
-Apple Ads credentials are **not** App Store Connect credentials. A `.p8` from `appstoreconnect.apple.com` will not authenticate here, and the two live in different consoles.
-
-At **ads.apple.com → Account Settings → API**, add an API account and choose its access level. Apple generates the key pair itself and offers the **private key as a one-time download** — a PKCS#8 EC P-256 `.pem`, the same shape this server signs with. Save it immediately:
+Apple Ads credentials are **not** App Store Connect credentials, and **not** Apple Business Manager credentials. All three consoles issue similar-looking EC keys and none of them interoperate.
 
 ```bash
 mkdir -p ~/.config/apple-ads && chmod 700 ~/.config/apple-ads
-mv ~/Downloads/<downloaded>.pem ~/.config/apple-ads/apple-ads-private.pem
-chmod 600 ~/.config/apple-ads/apple-ads-private.pem
+cd ~/.config/apple-ads
+openssl ecparam -genkey -name prime256v1 -noout -out apple-ads-private.pem
+openssl ec -in apple-ads-private.pem -pubout -out apple-ads-public.pem
+chmod 600 apple-ads-private.pem
 ```
 
-Apple shows the `clientId`, `teamId` and `keyId` alongside it. The API account's **access level is the real permission boundary** — `APPLE_ADS_ALLOW_WRITES` is a second gate on top, not a substitute for picking the right level.
+Then, at **ads.apple.com**:
+
+1. **Account Settings → User Management** — invite a user with an API role (`API Account Manager` for writes, `API Account Read Only` for reads). Inviting yourself is fine.
+2. **Sign in as that API user.**
+3. **Account Settings → API** — paste the contents of `apple-ads-public.pem`. Apple then prints `clientId`, `teamId` and `keyId` above the field.
+
+> **The trap that costs everyone an afternoon:** an **Account Admin has no Public Key field.** That role sees a "Manage API Access" table instead, and the API page looks like it has nothing to create. You must invite an API-role user and sign in _as that user_ before the field appears. Apple's own help page describes step 1 and step 3 as though they happen to the same person, which is why this is easy to miss.
+>
+> A related wrong turn: **Apple Business Manager** (`business.apple.com`) has an "Add API Account" dialog that looks almost identical and hands you a downloadable-once private key. It is a different service. Its `clientId` starts `BUSINESSAPI.`; an Apple Ads one starts `SEARCHADS.`.
+
+The API user's **access level is the real permission boundary** — `APPLE_ADS_ALLOW_WRITES` is a second gate on top, not a substitute for picking the right role.
 
 ### Environment
 
