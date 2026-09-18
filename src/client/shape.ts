@@ -1,0 +1,147 @@
+// The context-window layer. Apple's envelopes are built for generated clients,
+// not for models: passed through whole they cost a large multiple of the tokens
+// the content is worth, and they hide a string-typed currency amount that a
+// model will happily do arithmetic on.
+//
+// List tools return the summarized form plus the pagination block; get_* tools
+// return the full object, because that is the point of a get.
+
+type Rec = Record<string, unknown>;
+
+export const isRecord = (value: unknown): value is Rec =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Apple's offset pagination block: `{offset, pageSize, totalCount}`. */
+export type Pagination = { offset?: number; pageSize?: number; totalCount?: number };
+
+export const paginationOf = (response: unknown): Pagination | undefined => {
+  if (!isRecord(response) || !isRecord(response.pagination)) return undefined;
+  const { offset, pageSize, totalCount } = response.pagination;
+  return {
+    ...(typeof offset === "number" ? { offset } : {}),
+    ...(typeof pageSize === "number" ? { pageSize } : {}),
+    ...(typeof totalCount === "number" ? { totalCount } : {}),
+  };
+};
+
+/** The `result` of a single-object response, money already shaped. */
+export const resultOf = (response: unknown): unknown =>
+  shapeMoney(isRecord(response) && "result" in response ? response.result : response);
+
+/** The `result` array of a query response, money already shaped. */
+export const resultsOf = (response: unknown): unknown[] => {
+  const result = isRecord(response) ? response.result : undefined;
+  return Array.isArray(result) ? (shapeMoney(result) as unknown[]) : [];
+};
+
+/**
+ * Whether this page is only part of the collection, and by how much.
+ *
+ * Apple puts the full count in `pagination.totalCount` and quietly caps `result`
+ * at `pageSize`. Nothing in the rows says they are a subset, so a caller reading
+ * a full page concludes the collection is what it can see — and then reports
+ * something as absent because it fell off the end.
+ *
+ * Ported from mcp-appstore-connect, where the same gap made a capped build list
+ * read as "half the upload never landed". The failure is worse here: a capped
+ * keyword page read as "this ad group has no keywords" leads to adding keywords
+ * that already exist, which costs money rather than just time.
+ */
+export const incompletePage = (
+  returned: number,
+  pagination: Pagination | undefined,
+): Rec | undefined => {
+  const total = pagination?.totalCount;
+  const offset = pagination?.offset ?? 0;
+  if (typeof total !== "number") return undefined;
+  const missing = total - (offset + returned);
+  if (missing <= 0) return undefined;
+  return {
+    returned,
+    total,
+    missing,
+    note:
+      `This page holds ${returned} of ${total} (offset ${offset}); ${missing} did not fit. Do NOT ` +
+      `read anything as absent because it is not here — raise \`limit\`, narrow the filter, or ` +
+      `page on with \`offset\`.`,
+  };
+};
+
+/**
+ * Summarize a query response: the rows, the pagination block, and an
+ * `incomplete` note when the page is a subset.
+ */
+export const summarizeResponse = (response: unknown): Rec => {
+  const data = resultsOf(response);
+  const pagination = paginationOf(response);
+  const incomplete = incompletePage(data.length, pagination);
+  return {
+    data,
+    ...(pagination ? { pagination } : {}),
+    ...(incomplete ? { incomplete } : {}),
+  };
+};
+
+/** The `{offset, pageSize}` to pass to fetch the next page, or undefined at the end. */
+export const nextPage = (pagination: Pagination | undefined): Rec | undefined => {
+  const { offset = 0, pageSize, totalCount } = pagination ?? {};
+  if (typeof pageSize !== "number" || typeof totalCount !== "number") return undefined;
+  const next = offset + pageSize;
+  return next < totalCount ? { offset: next, pageSize } : undefined;
+};
+
+/** Apple's `Money`: an amount as a STRING, with up to two decimal places. */
+const isMoney = (value: unknown): value is { amount: string; currency?: string | null } => {
+  if (!isRecord(value)) return false;
+  if (typeof value.amount !== "string") return false;
+  return Object.keys(value).every((k) => k === "amount" || k === "currency");
+};
+
+/**
+ * Turn every `Money` in a payload into a numeric amount, and unwrap the
+ * single-key `{value: Money}` envelopes Apple wraps budgets and bids in.
+ *
+ * A string-typed currency amount is the kind of field a model reads straight
+ * past and then does arithmetic on — `"50.00" * 2` is not 100. Converting on the
+ * way out is cheaper than hoping every caller remembers. The currency travels
+ * with the number rather than being dropped, because a bare 50 is not a budget.
+ *
+ * Writing goes the other way through `toMoney`, which is the only place an
+ * amount becomes a string again.
+ */
+export const shapeMoney = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(shapeMoney);
+  if (!isRecord(value)) return value;
+
+  if (isMoney(value)) {
+    const amount = Number(value.amount);
+    return {
+      amount: Number.isFinite(amount) ? amount : value.amount,
+      ...(value.currency ? { currency: value.currency } : {}),
+    };
+  }
+
+  const out: Rec = {};
+  for (const [key, raw] of Object.entries(value)) {
+    // `{value: Money}` carries no information the key does not already give.
+    if (isRecord(raw) && Object.keys(raw).length === 1 && isMoney(raw.value)) {
+      out[key] = shapeMoney(raw.value);
+      continue;
+    }
+    out[key] = shapeMoney(raw);
+  }
+  return out;
+};
+
+/**
+ * Build Apple's `Money` from a number in major units.
+ *
+ * `.toFixed(2)` and not `String(n)`: Apple accepts at most two decimal places,
+ * and a JS number serialised directly can carry more (0.1 + 0.2) or fewer (50.1
+ * for 50.10). This is the money equivalent of the micro-units trap the X server
+ * guards — a wrong amount is not something anyone catches by reading it back.
+ */
+export const toMoney = (amount: number, currency?: string): Rec => ({
+  amount: amount.toFixed(2),
+  ...(currency ? { currency } : {}),
+});
