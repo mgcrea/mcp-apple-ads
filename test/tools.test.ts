@@ -212,6 +212,14 @@ describe("request shape", () => {
   });
 });
 
+/** Creates read the ad account's currency first: request 0 is that GET, the POST is request 1. */
+const accountThen = (create: unknown) =>
+  vi.fn(async (url: string) =>
+    String(url).includes("/ad-accounts/")
+      ? jsonResponse({ result: { id: 5555555, currency: "EUR" } })
+      : jsonResponse(create),
+  );
+
 describe("money safety", () => {
   /**
    * The assertion that matters is callCount() === 0: the ceiling check runs
@@ -252,14 +260,6 @@ describe("money safety", () => {
     expect(String(res.error)).toContain("APPLE_ADS_MAX_BID");
     expect(t.callCount()).toBe(0);
   });
-
-  /** Creates read the ad account's currency first: request 0 is that GET, the POST is request 1. */
-  const accountThen = (create: unknown) =>
-    vi.fn(async (url: string) =>
-      String(url).includes("/ad-accounts/")
-        ? jsonResponse({ result: { id: 5555555, currency: "EUR" } })
-        : jsonResponse(create),
-    );
 
   it("allows a budget within the ceiling", async () => {
     const fetchMock = accountThen({ result: { id: 1, name: "Test" } });
