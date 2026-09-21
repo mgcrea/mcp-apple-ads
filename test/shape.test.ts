@@ -256,3 +256,35 @@ describe("aclAccountsOf", () => {
     ]);
   });
 });
+
+describe("resultsOf on the insight container envelope", () => {
+  /**
+   * Captured from a live search-term-popularity query. The insight endpoints
+   * wrap rows in a container rather than returning an array; read as an
+   * array they yield zero rows and no error, which looks like "no data".
+   */
+  const LIVE_POPULARITY = {
+    result: {
+      rows: [
+        {
+          month: "2026-08",
+          countryOrRegion: "FR",
+          genre: "TRAVEL",
+          searchTerm: "uber",
+          rankInGenre: 1,
+          searchPopularityInGenre: 100,
+          searchPopularity1to100: 87,
+          searchPopularity1to5: 5,
+        },
+      ],
+    },
+  };
+
+  it("reads rows out of a {result: {rows}} container", () => {
+    expect(summarizeResponse(LIVE_POPULARITY).data).toEqual(LIVE_POPULARITY.result.rows);
+  });
+
+  it("still reads a plain {result: [...]} array", () => {
+    expect(summarizeResponse({ result: [{ id: 1 }] }).data).toEqual([{ id: 1 }]);
+  });
+});

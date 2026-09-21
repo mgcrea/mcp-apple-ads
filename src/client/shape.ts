@@ -28,10 +28,21 @@ export const paginationOf = (response: unknown): Pagination | undefined => {
 export const resultOf = (response: unknown): unknown =>
   shapeMoney(isRecord(response) && "result" in response ? response.result : response);
 
-/** The `result` array of a query response, money already shaped. */
+/**
+ * The rows of a query response, money already shaped.
+ *
+ * Two envelopes: most lists answer `{result: [...]}`, but the insight
+ * endpoints (search-term popularity, impression share) answer
+ * `{result: {rows: [...]}}` — a container, like the reports. Apple's SDK
+ * models the second as `*ResultContainer`. Read as the first it yields zero
+ * rows and no error, which reads as "no data for that market" — found live,
+ * when a query for France came back empty and the raw body held 60 rows.
+ */
 export const resultsOf = (response: unknown): unknown[] => {
   const result = isRecord(response) ? response.result : undefined;
-  return Array.isArray(result) ? (shapeMoney(result) as unknown[]) : [];
+  if (Array.isArray(result)) return shapeMoney(result) as unknown[];
+  if (isRecord(result) && Array.isArray(result.rows)) return shapeMoney(result.rows) as unknown[];
+  return [];
 };
 
 /**

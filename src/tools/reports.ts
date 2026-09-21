@@ -284,15 +284,55 @@ export const registerReportTools = (
     {
       title: "Apple Ads: Get Search Term Popularity",
       description:
-        "How much people actually search a term on the App Store, on Apple's popularity scale. " +
-        "The demand side of keyword research: pair it with apple_ads_suggest_keywords to tell a " +
-        "term worth bidding on from one nobody types.",
+        "The most-searched terms on the App Store, ranked, per country and genre — Apple's own " +
+        "demand data (terms with 500+ searches). The discovery side of keyword research: run it " +
+        "for your app's genre and market to see what people actually type, then pair with " +
+        "apple_ads_suggest_keywords. MONTHLY refreshes on the 5th; WEEKLY_SUN_SAT on Mondays.",
       inputSchema: {
-        terms: z.array(z.string().min(1)).min(1).describe("Search terms to score."),
+        startDate: dateArg("First day of the range, YYYY-MM-DD. For MONTHLY, the 1st of a month."),
+        endDate: dateArg(
+          "Last day of the range, YYYY-MM-DD. For MONTHLY, the last day of a month.",
+        ),
+        granularity: z
+          .enum(["MONTHLY", "WEEKLY_SUN_SAT"])
+          .default("MONTHLY")
+          .describe("MONTHLY is a calendar-month snapshot; WEEKLY_SUN_SAT a Sunday-Saturday week."),
         countries: z
           .array(z.string().length(2))
           .optional()
-          .describe("ISO 3166-1 alpha-2 country codes to score within."),
+          .describe('ISO 3166-1 alpha-2 country codes, e.g. ["FR"]. Strongly recommended.'),
+        // Apple's own closed list, returned in the 400 when a value is wrong.
+        // Note there is no NAVIGATION or DEVELOPER_TOOLS: a hiking-maps app
+        // ranks under TRAVEL or SPORTS, a developer tool under
+        // PRODUCTIVITY_UTILITIES.
+        genre: z
+          .enum([
+            "BUSINESS",
+            "EDUCATION",
+            "ENTERTAINMENT",
+            "FINANCE",
+            "FOOD_DRINK",
+            "GAMES",
+            "HEALTH_FITNESS",
+            "LIFESTYLE",
+            "NEW_PUBLICATION",
+            "PHOTO_VIDEO",
+            "PRODUCTIVITY_UTILITIES",
+            "SHOPPING",
+            "SOCIAL_NETWORKING",
+            "SPORTS",
+            "TRAVEL",
+          ])
+          .optional()
+          .describe(
+            "App Store genre to rank within. Apple's list is coarser than the store's " +
+              "categories: no Navigation (use TRAVEL or SPORTS), no Developer Tools (use " +
+              "PRODUCTIVITY_UTILITIES).",
+          ),
+        terms: z
+          .array(z.string().min(1))
+          .optional()
+          .describe("Restrict to these search terms, to check demand for a candidate list."),
         limit: limitArg,
         offset: offsetArg,
         adAccountId: adAccountIdArg,
@@ -303,17 +343,25 @@ export const registerReportTools = (
     async (args) =>
       wrapSaved(args.savePath, async () => {
         const account = await resolveAccount(args.adAccountId);
+        const filters = [
+          ...(args.countries
+            ? [{ field: "countryOrRegion", operator: "IN", value: args.countries }]
+            : []),
+          ...(args.genre ? [{ field: "genre", operator: "EQUALS", value: [args.genre] }] : []),
+          ...(args.terms ? [{ field: "searchTerm", operator: "IN", value: args.terms }] : []),
+        ];
         return summarizeResponse(
           await client.post("/insights/apps/search-term-popularity/query", {
             adAccountId: account,
             body: {
               pagination: { offset: args.offset, pageSize: args.limit },
-              filters: [
-                { field: "searchTerm", operator: "IN", value: args.terms },
-                ...(args.countries
-                  ? [{ field: "countryOrRegion", operator: "IN", value: args.countries }]
-                  : []),
-              ],
+              ...(filters.length > 0 ? { filters } : {}),
+              // timeZone is fixed to UTC upstream and not configurable.
+              timeRange: {
+                start: args.startDate,
+                end: args.endDate,
+                granularity: args.granularity,
+              },
             },
           }),
         );

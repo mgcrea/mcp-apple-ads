@@ -130,27 +130,29 @@ export const registerKeywordTools = (
         'before creating keywords, and pair it with apple_ads_get_report at level "search_term" ' +
         "to see which real searches already reach you.",
       inputSchema: {
-        adamId: entityIdArg.optional().describe("Suggest keywords for this App Store app id."),
-        seedTerms: z
-          .array(z.string().min(1))
-          .optional()
-          .describe("Seed terms to expand on, instead of or alongside an app."),
+        adamId: entityIdArg.describe("The App Store app id to suggest keywords for."),
         adAccountId: adAccountIdArg,
         limit: limitArg,
         savePath: savePathArg,
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ adamId, seedTerms, adAccountId, limit, savePath }) =>
+    async ({ adamId, adAccountId, limit, savePath }) =>
       wrapSaved(savePath, async () => {
         const account = await resolveAccount(adAccountId);
+        // The recommendations family takes filter conditions, not top-level
+        // fields, and promotedObjectId/promotedObjectType are REQUIRED. Values
+        // are always string arrays, even for one value — found by a 400 that
+        // said "Filters are required and cannot be empty".
         return summarizeResponse(
           await client.post("/suggestions/keywords/query", {
             adAccountId: account,
             body: {
               pagination: { offset: 0, pageSize: limit },
-              ...(adamId !== undefined ? { adamId } : {}),
-              ...(seedTerms ? { keywords: seedTerms } : {}),
+              filters: [
+                { field: "promotedObjectId", operator: "EQUALS", value: [String(adamId)] },
+                { field: "promotedObjectType", operator: "EQUALS", value: ["APPSTORE_APP"] },
+              ],
             },
           }),
         );
