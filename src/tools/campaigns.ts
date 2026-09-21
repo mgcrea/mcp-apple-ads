@@ -11,7 +11,6 @@ import {
   assertBudget,
   budgetArg,
   confirmArg,
-  currencyArg,
   entityIdArg,
   limitArg,
   offsetArg,
@@ -31,7 +30,7 @@ export const registerCampaignTools = (
   client: AppleAdsClient,
   ctx: ToolContext,
 ): void => {
-  const { allowWrites, config, resolveAccount } = ctx;
+  const { allowWrites, config, resolveAccount, resolveCurrency } = ctx;
 
   server.registerTool(
     "apple_ads_list_campaigns",
@@ -98,7 +97,6 @@ export const registerCampaignTools = (
           "Daily budget in MAJOR currency units — 50 means 50.00. This is the ceiling Apple may " +
             "spend per day once the campaign is ENABLED.",
         ),
-        currency: currencyArg,
         countries: z
           .array(z.string().length(2))
           .min(1)
@@ -127,6 +125,7 @@ export const registerCampaignTools = (
         // at all rather than being corrected after the money is committed.
         assertBudget(config, args.dailyBudget);
         const account = await resolveAccount(args.adAccountId);
+        const currency = await resolveCurrency(account);
 
         const created = await client.post("/campaigns", {
           adAccountId: account,
@@ -137,10 +136,18 @@ export const registerCampaignTools = (
             promotedObjectType: "APPSTORE_APP",
             promotedObjectId: String(args.adamId),
             status: args.activate ? "ENABLED" : "PAUSED",
-            dailyBudget: { value: toMoney(args.dailyBudget, args.currency) },
+            dailyBudget: { value: toMoney(args.dailyBudget, currency) },
+            // Required, though the SDK types say optional: without a goal the
+            // API answers MISSING_REQUIRED_ATTRIBUTE. TAP matches TAPS billing
+            // and manual CPT bidding.
+            bidStrategy: { bidStrategyType: "MANUAL_CPT", bidStrategyGoal: "TAP" },
             targeting: {
               countryOrRegion: { include: args.countries },
-              ...(args.supplySources ? { supplySource: { include: args.supplySources } } : {}),
+              // Both required, exactly one placement each. Search results is
+              // the only placement keywords apply to, so it is the only one
+              // this tool creates; the others are reachable via apple_ads_request.
+              supplySource: { include: ["APPSTORE"] },
+              supplyPlacement: { include: ["APPSTORE_SEARCH_RESULTS"] },
             },
           },
         });
@@ -172,7 +179,6 @@ export const registerCampaignTools = (
             "New daily budget in MAJOR currency units. Raising this raises what Apple may spend " +
               "per day, immediately.",
           ),
-        currency: currencyArg,
         countries: z
           .array(z.string().length(2))
           .min(1)
@@ -191,7 +197,7 @@ export const registerCampaignTools = (
         const body = {
           ...(args.name ? { name: args.name } : {}),
           ...(args.dailyBudget !== undefined
-            ? { dailyBudget: { value: toMoney(args.dailyBudget, args.currency) } }
+            ? { dailyBudget: { value: toMoney(args.dailyBudget, await resolveCurrency(account)) } }
             : {}),
           ...(args.countries
             ? { targeting: { countryOrRegion: { include: args.countries } } }

@@ -12,7 +12,7 @@ import { registerKeywordTools } from "#/tools/keywords";
 import { registerReportTools } from "#/tools/reports";
 import { registerRequestTool } from "#/tools/request";
 import { registerStatusTool } from "#/tools/status";
-import type { AccountResolver } from "#/tools/util";
+import type { AccountResolver, CurrencyResolver } from "#/tools/util";
 
 export type ToolContext = {
   config: Config;
@@ -20,6 +20,7 @@ export type ToolContext = {
   allowWrites: boolean;
   hasCredentials: boolean;
   resolveAccount: AccountResolver;
+  resolveCurrency: CurrencyResolver;
 };
 
 /**

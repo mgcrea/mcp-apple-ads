@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 import type { AppleAdsClient } from "#/client/appleads";
-import { resultsOf, summarizeResponse, toMoney } from "#/client/shape";
+import { bulkItemsOf, summarizeResponse, toMoney } from "#/client/shape";
 import { queryBody } from "#/tools/campaigns";
 import type { ToolContext } from "#/tools/index";
 import {
@@ -10,7 +10,6 @@ import {
   assertBid,
   budgetArg,
   confirmArg,
-  currencyArg,
   entityIdArg,
   limitArg,
   offsetArg,
@@ -54,7 +53,7 @@ export const registerKeywordTools = (
   client: AppleAdsClient,
   ctx: ToolContext,
 ): void => {
-  const { allowWrites, config, resolveAccount } = ctx;
+  const { allowWrites, config, resolveAccount, resolveCurrency } = ctx;
 
   server.registerTool(
     "apple_ads_list_keywords",
@@ -185,7 +184,6 @@ export const registerKeywordTools = (
           .min(1)
           .max(1000)
           .describe("The keywords to create. Apple accepts up to 1000 per call."),
-        currency: currencyArg,
         adAccountId: adAccountIdArg,
         confirm: confirmArg,
       },
@@ -197,20 +195,32 @@ export const registerKeywordTools = (
         // 500 costs nothing rather than being discovered in the invoice.
         for (const kw of args.keywords) assertBid(config, kw.bid);
         const account = await resolveAccount(args.adAccountId);
+        const currency = args.keywords.some((kw) => kw.bid !== undefined)
+          ? await resolveCurrency(account)
+          : undefined;
 
+        // Apple's bulk envelope: one {correlationId, data} per item, not a bare
+        // array (that answers "Invalid or missing value for field [null]").
         const created = await client.post("/keywords/bulk-create", {
           adAccountId: account,
-          body: args.keywords.map((kw) => ({
-            adGroupId: args.adGroupId,
-            text: kw.text,
-            matchType: kw.matchType,
-            ...(kw.bid !== undefined ? { bid: toMoney(kw.bid, args.currency) } : {}),
-          })),
+          body: {
+            items: args.keywords.map((kw, i) => ({
+              correlationId: i + 1,
+              data: {
+                adGroupId: args.adGroupId,
+                text: kw.text,
+                matchType: kw.matchType,
+                ...(kw.bid !== undefined ? { bid: toMoney(kw.bid, currency) } : {}),
+              },
+            })),
+          },
         });
 
+        const { succeeded, failed } = bulkItemsOf(created);
         return {
-          created: resultsOf(created),
-          count: args.keywords.length,
+          created: succeeded,
+          count: succeeded.length,
+          ...(failed.length > 0 ? { failed } : {}),
           note:
             "Keywords are created ENABLED. They begin bidding as soon as their ad group and " +
             "campaign are also ENABLED.",
@@ -231,7 +241,6 @@ export const registerKeywordTools = (
           .array(
             z.object({
               id: entityIdArg,
-              adGroupId: entityIdArg.describe("The ad group the keyword belongs to."),
               bid: budgetArg.optional().describe("New bid per tap, in MAJOR units."),
               status: z.enum(["ENABLED", "PAUSED"]).optional().describe("New status."),
             }),
@@ -241,7 +250,6 @@ export const registerKeywordTools = (
           .describe(
             "The keyword changes to apply. Each entry needs the keyword id and its ad group.",
           ),
-        currency: currencyArg,
         adAccountId: adAccountIdArg,
         confirm: confirmArg,
       },
@@ -251,18 +259,30 @@ export const registerKeywordTools = (
       wrap(async () => {
         for (const u of args.updates) assertBid(config, u.bid);
         const account = await resolveAccount(args.adAccountId);
+        const currency = args.updates.some((u) => u.bid !== undefined)
+          ? await resolveCurrency(account)
+          : undefined;
 
         const updated = await client.post("/keywords/bulk-update", {
           adAccountId: account,
-          body: args.updates.map((u) => ({
-            id: u.id,
-            adGroupId: u.adGroupId,
-            ...(u.bid !== undefined ? { bid: toMoney(u.bid, args.currency) } : {}),
-            ...(u.status ? { status: u.status } : {}),
-          })),
+          body: {
+            items: args.updates.map((u, i) => ({
+              correlationId: i + 1,
+              data: {
+                id: u.id,
+                ...(u.bid !== undefined ? { bid: toMoney(u.bid, currency) } : {}),
+                ...(u.status ? { status: u.status } : {}),
+              },
+            })),
+          },
         });
 
-        return { updated: resultsOf(updated), count: args.updates.length };
+        const { succeeded, failed } = bulkItemsOf(updated);
+        return {
+          updated: succeeded,
+          count: succeeded.length,
+          ...(failed.length > 0 ? { failed } : {}),
+        };
       }),
   );
 
@@ -323,13 +343,19 @@ export const registerKeywordTools = (
         const account = await resolveAccount(args.adAccountId);
         const created = await client.post("/negative-keywords/bulk-create", {
           adAccountId: account,
-          body: args.keywords.map((kw) => ({
-            adGroupId: args.adGroupId,
-            text: kw.text,
-            matchType: kw.matchType,
-          })),
+          body: {
+            items: args.keywords.map((kw, i) => ({
+              correlationId: i + 1,
+              data: { adGroupId: args.adGroupId, text: kw.text, matchType: kw.matchType },
+            })),
+          },
         });
-        return { created: resultsOf(created), count: args.keywords.length };
+        const { succeeded, failed } = bulkItemsOf(created);
+        return {
+          created: succeeded,
+          count: succeeded.length,
+          ...(failed.length > 0 ? { failed } : {}),
+        };
       }),
   );
 

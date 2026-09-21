@@ -253,8 +253,16 @@ describe("money safety", () => {
     expect(t.callCount()).toBe(0);
   });
 
+  /** Creates read the ad account's currency first: request 0 is that GET, the POST is request 1. */
+  const accountThen = (create: unknown) =>
+    vi.fn(async (url: string) =>
+      String(url).includes("/ad-accounts/")
+        ? jsonResponse({ result: { id: 5555555, currency: "EUR" } })
+        : jsonResponse(create),
+    );
+
   it("allows a budget within the ceiling", async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ result: { id: 1, name: "Test" } }));
+    const fetchMock = accountThen({ result: { id: 1, name: "Test" } });
     const t = await connect({ ...WRITES, APPLE_ADS_MAX_DAILY_BUDGET: "100" }, fetchMock);
 
     const res = await t.call("apple_ads_create_campaign", {
@@ -266,7 +274,8 @@ describe("money safety", () => {
     });
 
     expect(res.isToolError).toBeFalsy();
-    expect(t.callCount()).toBe(1);
+    expect(t.callCount()).toBe(2);
+    expect(t.urls()[0]).toBe("https://api.ads.apple.com/v1/ad-accounts/5555555");
   });
 
   /**
@@ -274,8 +283,8 @@ describe("money safety", () => {
    * safety property available: a mis-set budget should not be discovered from
    * the invoice.
    */
-  it("creates campaigns PAUSED by default and serialises money as a two-decimal string", async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ result: { id: 1 } }));
+  it("creates campaigns PAUSED, in the account's currency, as a two-decimal string", async () => {
+    const fetchMock = accountThen({ result: { id: 1 } });
     const t = await connect(WRITES, fetchMock);
 
     const res = await t.call("apple_ads_create_campaign", {
@@ -286,16 +295,24 @@ describe("money safety", () => {
       confirm: true,
     });
 
-    const body = t.bodyAt(0) as Record<string, unknown>;
+    const body = t.bodyAt(1) as Record<string, unknown>;
     expect(body.status).toBe("PAUSED");
-    // 50.1 must go out as "50.10", never as the JS number 50.1.
-    expect(body.dailyBudget).toEqual({ value: { amount: "50.10" } });
+    // 50.1 must go out as "50.10", never as the JS number 50.1 — and in the
+    // org's currency, read from the account rather than asked for.
+    expect(body.dailyBudget).toEqual({ value: { amount: "50.10", currency: "EUR" } });
     expect(body.promotedObjectId).toBe("1234567890");
+    // The three things Apple requires that its SDK types call optional.
+    expect(body.bidStrategy).toEqual({ bidStrategyType: "MANUAL_CPT", bidStrategyGoal: "TAP" });
+    expect(body.targeting).toEqual({
+      countryOrRegion: { include: ["US", "FR"] },
+      supplySource: { include: ["APPSTORE"] },
+      supplyPlacement: { include: ["APPSTORE_SEARCH_RESULTS"] },
+    });
     expect(String(res.note)).toContain("PAUSED");
   });
 
   it("creates ENABLED only when activate is true", async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ result: { id: 1 } }));
+    const fetchMock = accountThen({ result: { id: 1 } });
     const t = await connect(WRITES, fetchMock);
 
     await t.call("apple_ads_create_campaign", {
@@ -307,7 +324,7 @@ describe("money safety", () => {
       confirm: true,
     });
 
-    expect((t.bodyAt(0) as Record<string, unknown>).status).toBe("ENABLED");
+    expect((t.bodyAt(1) as Record<string, unknown>).status).toBe("ENABLED");
   });
 
   it("rejects a write with confirm omitted", async () => {
@@ -317,6 +334,89 @@ describe("money safety", () => {
     const res = await t.call("apple_ads_delete_campaign", { campaignId: 1 });
     expect(res.isToolError).toBe(true);
     expect(t.callCount()).toBe(0);
+  });
+});
+
+describe("bulk keyword tools", () => {
+  /** Captured from the live bulk-create that built the Balise pilot. */
+  const LIVE_BULK = {
+    result: [
+      {
+        result: {
+          id: 2321620795,
+          adGroupId: 2151251474,
+          text: "carte ign",
+          matchType: "EXACT",
+          bid: { amount: "0.5", currency: "EUR" },
+          status: "ENABLED",
+        },
+        correlationId: 1,
+        operation: "CREATE",
+        success: true,
+      },
+      {
+        result: {
+          id: 2321620796,
+          adGroupId: 2151251474,
+          text: "ign",
+          matchType: "EXACT",
+          bid: { amount: "0.5", currency: "EUR" },
+          status: "ENABLED",
+        },
+        correlationId: 2,
+        operation: "CREATE",
+        success: true,
+      },
+    ],
+  };
+
+  it("sends Apple's {items: [{correlationId, data}]} envelope and flattens the per-item results", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(LIVE_BULK));
+    const t = await connect(WRITES, fetchMock);
+    const res = await t.call("apple_ads_create_keywords", {
+      adGroupId: 2151251474,
+      keywords: [{ text: "carte ign" }, { text: "ign" }],
+      confirm: true,
+    });
+
+    // No bids, so no currency lookup: the bulk-create is the only request.
+    expect(t.urls()).toEqual(["https://api.ads.apple.com/v1/keywords/bulk-create"]);
+    expect(t.bodyAt(0)).toEqual({
+      items: [
+        {
+          correlationId: 1,
+          data: { adGroupId: 2151251474, text: "carte ign", matchType: "EXACT" },
+        },
+        { correlationId: 2, data: { adGroupId: 2151251474, text: "ign", matchType: "EXACT" } },
+      ],
+    });
+    expect(res.count).toBe(2);
+    // The keyword objects themselves, not the envelopes — with money shaped.
+    expect((res.created as Record<string, unknown>[])[0]).toMatchObject({
+      id: 2321620795,
+      text: "carte ign",
+      bid: { amount: 0.5, currency: "EUR" },
+    });
+    expect(res.failed).toBeUndefined();
+  });
+
+  it("reports refused items separately rather than hiding them among successes", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        result: [
+          { result: { id: 1, text: "ok" }, correlationId: 1, success: true },
+          { correlationId: 2, success: false, error: { code: "DUPLICATE_KEYWORD" } },
+        ],
+      }),
+    );
+    const t = await connect(WRITES, fetchMock);
+    const res = await t.call("apple_ads_create_keywords", {
+      adGroupId: 1,
+      keywords: [{ text: "ok" }, { text: "dup" }],
+      confirm: true,
+    });
+    expect(res.count).toBe(1);
+    expect(res.failed).toEqual([{ correlationId: 2, error: { code: "DUPLICATE_KEYWORD" } }]);
   });
 });
 

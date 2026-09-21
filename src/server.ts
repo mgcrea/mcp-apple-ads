@@ -10,7 +10,7 @@ import {
 } from "#/client/auth";
 import { isConfigured, type Config } from "#/config";
 import { registerTools } from "#/tools/index";
-import { createAccountResolver } from "#/tools/util";
+import { createAccountResolver, createCurrencyResolver } from "#/tools/util";
 
 export const SERVER_NAME = BUILD_INFO.name;
 export const SERVER_VERSION = BUILD_INFO.version;
@@ -69,6 +69,7 @@ export const createServer = (opts: CreateServerOptions): CreatedServer => {
     allowWrites: config.allowWrites,
     hasCredentials: isConfigured(config),
     resolveAccount: createAccountResolver(client, config),
+    resolveCurrency: createCurrencyResolver(client),
   });
 
   return { server, client };

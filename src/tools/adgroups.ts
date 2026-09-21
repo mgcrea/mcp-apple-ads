@@ -11,7 +11,6 @@ import {
   assertBid,
   budgetArg,
   confirmArg,
-  currencyArg,
   entityIdArg,
   limitArg,
   offsetArg,
@@ -25,7 +24,7 @@ export const registerAdGroupTools = (
   client: AppleAdsClient,
   ctx: ToolContext,
 ): void => {
-  const { allowWrites, config, resolveAccount } = ctx;
+  const { allowWrites, config, resolveAccount, resolveCurrency } = ctx;
 
   server.registerTool(
     "apple_ads_list_ad_groups",
@@ -92,7 +91,6 @@ export const registerAdGroupTools = (
           "Default bid per tap, in MAJOR currency units — 1.5 means 1.50. Keywords inherit this " +
             "unless they set their own.",
         ),
-        currency: currencyArg,
         pricingModel: z
           .enum(["CPA", "CPC", "CPM", "CPT"])
           .default("CPT")
@@ -107,6 +105,7 @@ export const registerAdGroupTools = (
       wrap(async () => {
         assertBid(config, args.defaultBid);
         const account = await resolveAccount(args.adAccountId);
+        const currency = await resolveCurrency(account);
 
         const created = await client.post("/adgroups", {
           adAccountId: account,
@@ -115,9 +114,14 @@ export const registerAdGroupTools = (
             campaignId: args.campaignId,
             pricingModel: args.pricingModel,
             status: args.activate ? "ENABLED" : "PAUSED",
+            // Required on an ad group (a campaign defaults it; an ad group
+            // answers MISSING_REQUIRED_ATTRIBUTE). "Now" — PAUSED status is
+            // what actually holds spending back, not the start time.
+            startTime: new Date().toISOString(),
             bidStrategy: {
               bidStrategyType: "MANUAL_CPT",
-              bid: toMoney(args.defaultBid, args.currency),
+              bidStrategyGoal: "TAP",
+              bid: toMoney(args.defaultBid, currency),
             },
           },
         });
@@ -144,7 +148,6 @@ export const registerAdGroupTools = (
         adGroupId: entityIdArg,
         name: z.string().min(1).optional().describe("New ad group name."),
         defaultBid: budgetArg.optional().describe("New default bid per tap, in MAJOR units."),
-        currency: currencyArg,
         adAccountId: adAccountIdArg,
         confirm: confirmArg,
       },
@@ -161,7 +164,8 @@ export const registerAdGroupTools = (
             ? {
                 bidStrategy: {
                   bidStrategyType: "MANUAL_CPT",
-                  bid: toMoney(args.defaultBid, args.currency),
+                  bidStrategyGoal: "TAP",
+                  bid: toMoney(args.defaultBid, await resolveCurrency(account)),
                 },
               }
             : {}),

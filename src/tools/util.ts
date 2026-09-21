@@ -12,7 +12,7 @@ import {
   PreconditionError,
   WritesDisabledError,
 } from "#/client/errors";
-import { aclAccountsOf, isRecord } from "#/client/shape";
+import { aclAccountsOf, isRecord, resultOf } from "#/client/shape";
 import type { Config } from "#/config";
 
 export type ToolResult = {
@@ -214,12 +214,6 @@ export const budgetArg = z
       "serialises to Apple's two-decimal form for you.",
   );
 
-export const currencyArg = z
-  .string()
-  .length(3)
-  .optional()
-  .describe('ISO 4217 currency, e.g. "USD". Defaults to the ad account\'s own currency.');
-
 // ────────────────────────────────────────────────────────── money ceilings ────
 
 /**
@@ -249,6 +243,38 @@ export const assertBudget = (config: Config, requested: number | undefined): voi
 
 export const assertBid = (config: Config, requested: number | undefined): void =>
   assertWithinCeiling("Bid", requested, config.maxBid, "APPLE_ADS_MAX_BID");
+
+// ────────────────────────────────────────────────────── currency resolver ────
+
+export type CurrencyResolver = (adAccountId: string) => Promise<string>;
+
+/**
+ * The currency every amount must be denominated in, read from the ad account.
+ *
+ * Not an argument, because it is not a choice: Apple rejects any other value
+ * with NOT_SAME_CURRENCY_AS_ORG_CURRENCY, and OMITTING it is worse — the
+ * request passes validation and then fails server-side with a bare HTML 500,
+ * which took a live account to diagnose. Read once per account and memoised.
+ */
+export const createCurrencyResolver = (client: AppleAdsClient): CurrencyResolver => {
+  const memo = new Map<string, string>();
+  return async (adAccountId: string): Promise<string> => {
+    const known = memo.get(adAccountId);
+    if (known) return known;
+    const account = resultOf(await client.get(`/ad-accounts/${adAccountId}`, { adAccountId }));
+    const currency =
+      isRecord(account) && typeof account.currency === "string" ? account.currency : undefined;
+    if (!currency) {
+      throw new PreconditionError(
+        `Ad account ${adAccountId} reports no currency, so no amount can be denominated. This ` +
+          `usually means the account has no payment method yet — finish setup at ads.apple.com.`,
+        { adAccountId, account },
+      );
+    }
+    memo.set(adAccountId, currency);
+    return currency;
+  };
+};
 
 // ─────────────────────────────────────────────────────── account resolver ────
 

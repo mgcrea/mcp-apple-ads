@@ -10,7 +10,6 @@ import {
   assertBudget,
   budgetArg,
   confirmArg,
-  currencyArg,
   entityIdArg,
   limitArg,
   offsetArg,
@@ -24,7 +23,7 @@ export const registerBudgetTools = (
   client: AppleAdsClient,
   ctx: ToolContext,
 ): void => {
-  const { allowWrites, config, resolveAccount } = ctx;
+  const { allowWrites, config, resolveAccount, resolveCurrency } = ctx;
 
   server.registerTool(
     "apple_ads_list_budgets",
@@ -75,8 +74,8 @@ export const registerBudgetTools = (
         amount: budgetArg
           .optional()
           .describe("New budget amount in MAJOR currency units, shared across its campaigns."),
-        currency: currencyArg,
         name: z.string().min(1).optional().describe("New budget name."),
+        adAccountId: adAccountIdArg,
         confirm: confirmArg,
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
@@ -84,10 +83,16 @@ export const registerBudgetTools = (
     async (args) =>
       wrap(async () => {
         assertBudget(config, args.amount);
+        // The PUT itself takes no ad-account context, but the currency still has
+        // to be the org's — and the org is reachable through any of its accounts.
+        const currency =
+          args.amount !== undefined
+            ? await resolveCurrency(await resolveAccount(args.adAccountId))
+            : undefined;
 
         const body = {
           ...(args.name ? { name: args.name } : {}),
-          ...(args.amount !== undefined ? { value: toMoney(args.amount, args.currency) } : {}),
+          ...(args.amount !== undefined ? { value: toMoney(args.amount, currency) } : {}),
         };
         if (Object.keys(body).length === 0) {
           return { changed: false, note: "Nothing to change — no updatable field was passed." };

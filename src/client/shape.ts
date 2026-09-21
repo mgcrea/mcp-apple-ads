@@ -133,6 +133,32 @@ export const aclAccountsOf = (response: unknown): Rec[] => {
   });
 };
 
+/**
+ * Split a bulk operation's per-item results into the objects that were created
+ * and the items that were refused.
+ *
+ * The bulk endpoints (`/keywords/bulk-create`, `bulk-update`, the negative
+ * keyword pair) answer `{result: [{result: <object>, correlationId, operation,
+ * success}]}` — one envelope per item, nested one level deeper than an ordinary
+ * list. Read with `resultsOf` that yields the envelopes, not the keywords, and a
+ * failed item hides among the successes. Surfaced as two lists so a partial
+ * outcome is a statement rather than something to notice.
+ */
+export const bulkItemsOf = (response: unknown): { succeeded: unknown[]; failed: Rec[] } => {
+  const items = isRecord(response) && Array.isArray(response.result) ? response.result : [];
+  const succeeded: unknown[] = [];
+  const failed: Rec[] = [];
+  for (const item of items) {
+    if (!isRecord(item)) continue;
+    if (item.success === false) {
+      failed.push({ correlationId: item.correlationId, error: item.error ?? item });
+    } else {
+      succeeded.push(shapeMoney(item.result ?? item));
+    }
+  }
+  return { succeeded, failed };
+};
+
 /** Apple's `Money`: an amount as a STRING, with up to two decimal places. */
 const isMoney = (value: unknown): value is { amount: string; currency?: string | null } => {
   if (!isRecord(value)) return false;
