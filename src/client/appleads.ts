@@ -34,6 +34,15 @@ export const contextHeader = (adAccountId: string): string => `adAccountId=${adA
  */
 const CONTEXT_FREE = new Set(["/me", "/acls"]);
 
+/**
+ * Whether a path needs no ad-account context.
+ *
+ * Exported because the raw-request tool must not resolve an account for these:
+ * resolving *reads* `/acls`, so requiring it here is circular, and it fails
+ * exactly when the caller most needs `/acls` to tell them what went wrong.
+ */
+export const isContextFree = (path: string): boolean => CONTEXT_FREE.has(path.split("?")[0]!);
+
 export type AppleAdsClientOptions = {
   baseUrl: string;
   tokenProvider: TokenProvider;

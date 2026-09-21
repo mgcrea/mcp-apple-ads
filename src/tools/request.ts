@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
-import type { AppleAdsClient } from "#/client/appleads";
+import { isContextFree, type AppleAdsClient } from "#/client/appleads";
 import { PreconditionError, WritesDisabledError } from "#/client/errors";
 import type { ToolContext } from "#/tools/index";
 import { adAccountIdArg, savePathArg, wrapSaved } from "#/tools/util";
@@ -87,9 +87,12 @@ export const registerRequestTool = (
         if (!allowWrites && method !== "GET") {
           throw new WritesDisabledError(`${method} ${path}`);
         }
-        const account = await resolveAccount(adAccountId);
+        // `/acls` and `/me` take no context, and resolving one reads `/acls` —
+        // so resolving here would make the two diagnostic endpoints unreachable
+        // precisely when the ad-account list is what is broken.
+        const account = isContextFree(path) ? undefined : await resolveAccount(adAccountId);
         return client.request(method, path, {
-          adAccountId: account,
+          ...(account !== undefined ? { adAccountId: account } : {}),
           ...(body !== undefined ? { body } : {}),
         });
       }),

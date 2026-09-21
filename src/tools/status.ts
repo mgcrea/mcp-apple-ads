@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 
 import type { AppleAdsClient } from "#/client/appleads";
-import { isRecord, resultsOf } from "#/client/shape";
+import { aclAccountsOf } from "#/client/shape";
 import { isConfigured, setupInstructions } from "#/config";
 import type { ToolContext } from "#/tools/index";
 import { wrap } from "#/tools/util";
@@ -41,9 +41,7 @@ export const registerStatusTool = (
         let accountsError: string | undefined;
         if (configured) {
           try {
-            accounts = resultsOf(await client.get("/acls")).map((a) =>
-              isRecord(a) ? { id: a.id, name: a.name, orgId: a.orgId, roleNames: a.roleNames } : a,
-            );
+            accounts = aclAccountsOf(await client.get("/acls"));
           } catch (err) {
             accountsError = err instanceof Error ? err.message : String(err);
           }

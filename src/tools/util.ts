@@ -12,7 +12,7 @@ import {
   PreconditionError,
   WritesDisabledError,
 } from "#/client/errors";
-import { isRecord, resultsOf } from "#/client/shape";
+import { aclAccountsOf, isRecord } from "#/client/shape";
 import type { Config } from "#/config";
 
 export type ToolResult = {
@@ -272,7 +272,7 @@ export const createAccountResolver = (client: AppleAdsClient, config: Config): A
     if (config.adAccountId) return config.adAccountId;
     if (memo) return memo;
 
-    const accounts = resultsOf(await client.get("/acls"));
+    const accounts = aclAccountsOf(await client.get("/acls"));
 
     if (accounts.length === 0) {
       throw new AdAccountAccessError(

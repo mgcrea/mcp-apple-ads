@@ -90,6 +90,38 @@ export const nextPage = (pagination: Pagination | undefined): Rec | undefined =>
   return next < totalCount ? { offset: next, pageSize } : undefined;
 };
 
+/**
+ * Flatten `GET /acls` into the `{id, name, orgId, roles}` rows a caller wants.
+ *
+ * `/acls` is the one endpoint that does NOT follow the `{result: [...]}` shape
+ * every other list uses. It answers
+ *
+ *   {"result": {"acls": [{"roles": ["API Campaign Manager"],
+ *                         "adAccount": {"id": …, "name": …, "orgId": …}}]}}
+ *
+ * — an object wrapping a named array, with the account nested a level down and
+ * the roles beside it rather than on it. Apple's own SDK types declare the
+ * `AclAdAccount` member but leave the response wrapper empty, so nothing static
+ * reveals this; it took a live call. Read as an ordinary list it yields zero
+ * rows, and zero rows here reads as "this key can reach no ad account" — a
+ * wrong and very discouraging answer to give someone whose setup is fine.
+ */
+export const aclAccountsOf = (response: unknown): Rec[] => {
+  const result = isRecord(response) ? response.result : undefined;
+  const acls = isRecord(result) && Array.isArray(result.acls) ? result.acls : undefined;
+  // Tolerate a flat array too, in case Apple ever normalises this endpoint.
+  const rows = acls ?? (Array.isArray(result) ? result : []);
+  return rows.filter(isRecord).map((entry) => {
+    const account = isRecord(entry.adAccount) ? entry.adAccount : entry;
+    return {
+      id: account.id,
+      name: account.name,
+      orgId: account.orgId,
+      ...(entry.roles !== undefined ? { roles: entry.roles } : {}),
+    };
+  });
+};
+
 /** Apple's `Money`: an amount as a STRING, with up to two decimal places. */
 const isMoney = (value: unknown): value is { amount: string; currency?: string | null } => {
   if (!isRecord(value)) return false;

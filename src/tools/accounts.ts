@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 
 import type { AppleAdsClient } from "#/client/appleads";
-import { resultOf, summarizeResponse } from "#/client/shape";
+import { aclAccountsOf, resultOf } from "#/client/shape";
 import type { ToolContext } from "#/tools/index";
 import { savePathArg, wrapSaved } from "#/tools/util";
 
@@ -28,7 +28,19 @@ export const registerAccountTools = (
         // context header — necessarily, since they are how you learn which
         // accounts exist. Everything else would be circular.
         const [acls, me] = await Promise.all([client.get("/acls"), client.get("/me")]);
-        return { ...summarizeResponse(acls), identity: resultOf(me) };
+        const accounts = aclAccountsOf(acls);
+        return {
+          accounts,
+          count: accounts.length,
+          identity: resultOf(me),
+          ...(accounts.length === 0
+            ? {
+                note:
+                  "No ad account is reachable. The API user exists but has not been granted a " +
+                  "role on any ad account — fix that in Account Settings -> User Management.",
+              }
+            : {}),
+        };
       }),
   );
 };

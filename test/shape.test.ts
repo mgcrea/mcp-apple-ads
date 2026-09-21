@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { summarizeReport } from "#/client/report-shape";
-import { incompletePage, shapeMoney, summarizeResponse, toMoney } from "#/client/shape";
+import {
+  aclAccountsOf,
+  incompletePage,
+  shapeMoney,
+  summarizeResponse,
+  toMoney,
+} from "#/client/shape";
 
 describe("shapeMoney", () => {
   it("turns Apple's string amount into a number, keeping the currency", () => {
@@ -199,5 +205,54 @@ describe("summarizeReport", () => {
     expect(out.returned).toBe(10);
     expect(out.truncated).toMatchObject({ returned: 10, available: 200 });
     expect(String((out.truncated as Record<string, unknown>).note)).toContain("savePath");
+  });
+});
+
+describe("aclAccountsOf", () => {
+  /**
+   * Captured verbatim from a live GET /acls. `/acls` is the one endpoint that
+   * does not use the `{result: [...]}` envelope, and nothing in Apple's SDK
+   * types says so — read as an ordinary list it yields zero rows, which reads
+   * as "you have no ad accounts" to someone whose setup is perfectly fine.
+   */
+  const LIVE_ACLS = {
+    result: {
+      acls: [
+        {
+          roles: ["API Campaign Manager"],
+          adAccount: {
+            id: 24246590,
+            name: "Magenta Creations Search Ads Account_ads",
+            orgId: 24246590,
+          },
+        },
+      ],
+    },
+  };
+
+  it("flattens the live /acls envelope", () => {
+    expect(aclAccountsOf(LIVE_ACLS)).toEqual([
+      {
+        id: 24246590,
+        name: "Magenta Creations Search Ads Account_ads",
+        orgId: 24246590,
+        roles: ["API Campaign Manager"],
+      },
+    ]);
+  });
+
+  it("does not silently return zero rows for a populated response", () => {
+    expect(aclAccountsOf(LIVE_ACLS)).toHaveLength(1);
+  });
+
+  it("returns nothing for a genuinely empty ACL", () => {
+    expect(aclAccountsOf({ result: { acls: [] } })).toEqual([]);
+  });
+
+  /** Tolerates a flat array, in case Apple ever normalises this endpoint. */
+  it("also accepts a flat result array", () => {
+    expect(aclAccountsOf({ result: [{ id: 1, name: "a", orgId: 2 }] })).toEqual([
+      { id: 1, name: "a", orgId: 2 },
+    ]);
   });
 });

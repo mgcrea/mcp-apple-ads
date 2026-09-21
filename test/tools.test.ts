@@ -171,8 +171,23 @@ describe("request shape", () => {
     expect(t.headersAt(0).Authorization).toBe("Bearer test-token");
   });
 
+  it("does not resolve an ad account for the context-free paths", async () => {
+    // Regression: apple_ads_request resolved an account for every path, and
+    // resolving reads /acls — so /acls and /me were unreachable exactly when
+    // the ad-account list was the thing that was broken.
+    const fetchMock = vi.fn(async () => jsonResponse({ result: { acls: [] } }));
+    const t = await connect({ ...CREDS, APPLE_ADS_AD_ACCOUNT_ID: "" }, fetchMock);
+
+    const res = await t.call("apple_ads_request", { path: "/acls" });
+    expect(res.isToolError).toBeFalsy();
+    expect(t.urls()).toEqual(["https://api.ads.apple.com/v1/acls"]);
+    expect(t.headersAt(0)["X-Ap-Context"]).toBeUndefined();
+  });
+
   it("sends no context header on /acls and /me", async () => {
-    const fetchMock = vi.fn(async () => queryResponse([{ id: 1, name: "acct" }]));
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ result: { acls: [{ adAccount: { id: 1, name: "acct" } }] } }),
+    );
     const t = await connect(CREDS, fetchMock);
     await t.call("apple_ads_list_accounts", {});
 
